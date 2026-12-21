@@ -4,7 +4,8 @@
 
 | 브랜치 | 태그 | 설명 |
 | --- | --- | --- |
-| `main` | `v0.1.0` | 현재 기본 브랜치 |
+| `main` (PR #9·#10 병합 전) | `v0.1.0` | 작업 시작 시점의 기본 브랜치 |
+| `main` | `v0.2.0-rc.0` | PR #9·#10 병합 직후, 정리 작업 전 |
 | `chore/align-local-layout` | `v0.1.0-align-local-layout` | 병합 전 폴더 구성 작업 |
 | `fix/linux-close-reauth` | `v0.1.0-linux-close-reauth` | 병합 전 인증 해제 수정 |
 | `work/linux-integration` | `v0.1.0-linux-integration` | 위 브랜치와 동일한 커밋의 작업 별칭 |
