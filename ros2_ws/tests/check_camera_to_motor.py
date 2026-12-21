@@ -74,13 +74,23 @@ def exercise():
         pressed_open = pressed_close = False
         close_started_at = None
         slot2_close_start = None
+        hidden_since = None
+        flicker_done = False
 
         def key(_delay):
             nonlocal pressed_open, pressed_close, close_started_at, slot2_close_start
+            nonlocal hidden_since, flicker_done
             for _ in range(12):
                 rclpy.spin_once(monitor, timeout_sec=0)
             if monotonic() - start > 18:
                 raise AssertionError(f'No complete flow: {list(dict.fromkeys(states))}')
+            if 'sim:rotating:2' in states and not flicker_done and hidden_since is None:
+                inputs.visible = False
+                hidden_since = monotonic()
+            elif hidden_since is not None and monotonic() - hidden_since > .25:
+                inputs.visible = True
+                hidden_since = None
+                flicker_done = True
             if not pressed_open and monotonic() - start > 1.4 and 'sim:idle:0' in states:
                 pressed_open = True
                 return ord('U')
@@ -126,7 +136,7 @@ def exercise():
             distinct = [value for i, value in enumerate(states) if not i or states[i-1] != value]
             if distinct and distinct[0] == 'sim:checking_door:0':
                 distinct = distinct[1:]
-            if distinct != ordered or True not in slot2_values or True not in close_values:
+            if distinct != ordered or not flicker_done or True not in slot2_values or True not in close_values:
                 raise AssertionError((distinct, slot2_values, close_values))
             print(' → '.join(ordered))
             print('camera-to-motor OK (controlled camera and key inputs; real ROS 2 topics)')

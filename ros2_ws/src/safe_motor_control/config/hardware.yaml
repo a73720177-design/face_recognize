@@ -5,8 +5,17 @@ safe_motor_control:
     baud: 57600
     disk_id: 1
     door_id: 2
-    disk_slots: [-1, -1, -1]
-    door_closed: -1
-    door_open: -1
+    # Slot 1 at raw encoder 3563 was logical 0 in the recorded test cycle.
+    # User-confirmed slot 2 after one step: raw encoder 8992 ticks.
+    # User-confirmed slot 3 after a further 200-tick adjustment: raw encoder 14604 ticks.
+    # Recheck this position and physical slot before enabling hardware after a reboot or manual turn.
+    disk_initial_slot: 1
+    disk_zero_encoder: 3563
+    # Forward distances: slot 1->2, slot 2->3, slot 3->1.
+    disk_step_ticks: [5431, 5612, 5431]
+    door_closed: 932
+    door_open: 2504
     profile_velocity: 12
+    disk_profile_velocity: 30
     pwm_limit: 60
+    disk_move_timeout: 25.0

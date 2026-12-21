@@ -2,7 +2,8 @@
 set -eo pipefail
 umask 077
 usage() {
-    printf '%s\n' '사용법: bash sh/live-camera-session.sh [retest] --camera 장치경로' \
+    printf '%s\n' '사용법: bash sh/live-camera-session.sh [retest] [--camera 장치경로]' \
+        '카메라 생략 시 내장 컬러 카메라 /dev/video0을 사용합니다.' \
         'retest를 지정하면 등록된 2번 칸을 바로 인증합니다.'
 }
 if [[ "${1:-}" == "-h" || "${1:-}" == "--help" ]]; then
@@ -14,9 +15,13 @@ if [[ "${1:-}" == "retest" ]]; then
     retest=true
     shift
 fi
-if [[ $# -ne 2 || "$1" != "--camera" || -z "$2" || "$2" == -* ]]; then
-    usage >&2
-    exit 2
+camera=/dev/video0
+if [[ $# -ne 0 ]]; then
+    if [[ $# -ne 2 || "$1" != "--camera" || -z "$2" || "$2" == -* ]]; then
+        usage >&2
+        exit 2
+    fi
+    camera="$2"
 fi
 camera="$2"
 base="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -28,6 +33,7 @@ mkdir -p "$runs"
 output="$(mktemp -d "$runs/session-XXXXXXXX")"
 printf '검증 로그: %s\n' "$output"
 export ROS_DOMAIN_ID=94 ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST PYTHONUNBUFFERED=1
+export SAFE_EXPECT_MOTOR_MODE=sim
 if [[ "$retest" == true ]]; then
     export ROS_DOMAIN_ID=95
     set -- --safe-mode verify --safe-number 2

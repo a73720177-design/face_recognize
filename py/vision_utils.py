@@ -2,6 +2,7 @@
 from pathlib import Path
 from functools import lru_cache
 import os
+import sys
 import urllib.request
 import cv2
 import mediapipe as mp
@@ -10,6 +11,14 @@ from mediapipe.tasks.python import vision
 from PIL import Image, ImageDraw, ImageFont
 
 ROOT = Path(__file__).resolve().parent.parent
+
+
+def open_capture(source, *, video=False):
+    """Use the native V4L2 backend for Linux cameras, not FFmpeg's demuxer."""
+    if (not video and sys.platform.startswith('linux') and
+            (isinstance(source, int) or str(source).startswith('/dev/'))):
+        return cv2.VideoCapture(source, cv2.CAP_V4L2)
+    return cv2.VideoCapture(source)
 
 
 @lru_cache(maxsize=8)
