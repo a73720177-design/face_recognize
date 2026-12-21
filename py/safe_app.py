@@ -4,7 +4,7 @@ import time
 from types import SimpleNamespace
 import cv2
 import mediapipe as mp
-from vision_utils import ROOT, download_models, create_detectors, draw_korean_text, korean_font, draw, HAND_EDGES, EDGES
+from vision_utils import ROOT, download_models, create_detectors, draw_korean_text, korean_font, draw, HAND_EDGES, EDGES, open_capture
 from safe_pattern import PatternSafe, describe_pose
 from face_identity import FaceIdentity
 from face_gate import FaceGate
@@ -78,7 +78,7 @@ def run_safe(args):
                 raise RuntimeError('ROS 2 Python environment is missing; source ROS setup first') from error
             stack.callback(ros_output.close)
         pose,hand = create_detectors(stack,paths)
-        cap = cv2.VideoCapture(str(args.video) if args.video else args.camera)
+        cap = open_capture(str(args.video) if args.video else args.camera, video=bool(args.video))
         stack.callback(cap.release)
         stack.callback(cv2.destroyAllWindows)
         if not cap.isOpened():
@@ -143,7 +143,7 @@ def run_safe(args):
             if not face_present:
                 reset_until = 0.
             if ros_output:
-                ros_output.update(number, mode=='verify' and face_present
+                ros_output.update(number, mode=='verify' and confirmed is not None
                                   and safe is not None and safe.state=='unlocked')
             for points in hands.hand_landmarks:
                 draw(frame,points,HAND_EDGES,color=(0,220,255))

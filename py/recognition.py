@@ -7,7 +7,7 @@ import mediapipe as mp
 import numpy as np
 from face_identity import FaceIdentity
 from safe_slot import SafeSlotStore
-from vision_utils import ROOT, download_models, create_detectors, draw_korean_text
+from vision_utils import ROOT, download_models, create_detectors, draw_korean_text, open_capture
 
 
 def enroll_face(args):
@@ -18,7 +18,7 @@ def enroll_face(args):
         raise PermissionError(f'{assigned}번 금고 소유자의 얼굴은 변경할 수 없습니다. 먼저 초기화하세요')
     identity = FaceIdentity(ROOT,args.face_threshold)
     with ExitStack() as stack:
-        cap = cv2.VideoCapture(args.camera)
+        cap = open_capture(args.camera)
         stack.callback(cap.release)
         stack.callback(cv2.destroyAllWindows)
         if not cap.isOpened():
@@ -122,7 +122,7 @@ def self_test():
 
 def main():
     parser=argparse.ArgumentParser(description='얼굴 식별 + 동작 패턴 2단계 인증 금고')
-    parser.add_argument('--camera',help='camera index or Linux /dev/v4l device path; required with --ros2')
+    parser.add_argument('--camera',help='camera index or Linux /dev/v4l device path; default: built-in color camera 0')
     parser.add_argument('--ros2',action='store_true',help='publish local ROS 2 motor requests (Linux)')
     parser.add_argument('--video',help='인증 처리 점검용 영상 파일')
     parser.add_argument('--headless',action='store_true',help='화면 없이 처리 점검')
@@ -137,8 +137,6 @@ def main():
     args=parser.parse_args()
     if args.ros2 and (args.video or args.headless or args.self_test or args.register):
         parser.error('--ros2 requires the interactive live-camera safe mode')
-    if args.ros2 and not args.camera:
-        parser.error('--ros2 requires --camera; specify the safe-mounted camera device path')
     if args.camera is None:
         args.camera=0
     elif args.camera.isdecimal():

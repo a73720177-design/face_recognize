@@ -1,12 +1,20 @@
 """Local ROS 2 output. No images, names or biometric descriptors are published."""
+import os
 import threading
 import time
 
 
-def authorization_values(slot, allowed, updated, now, ttl=0.4):
+def authorization_values(slot, allowed, updated, now, ttl=1.0):
     """Expire authentication when camera processing stops making progress."""
     fresh = allowed and 0 <= now - updated < ttl
     return [bool(fresh and slot == number) for number in (1, 2, 3)]
+
+
+def motor_mode_ready(expected, latest, now):
+    if expected is None:
+        return True
+    return (latest is not None and 0 <= now - latest[1] <= 1.0 and
+            latest[0].startswith(f'{expected}:') and ':fault:' not in latest[0])
 
 
 class Ros2AuthOutput:
@@ -15,6 +23,9 @@ class Ros2AuthOutput:
         from rclpy.executors import SingleThreadedExecutor
         from std_msgs.msg import Bool, String
         self.rclpy, self.Bool = rclpy, Bool
+        self.expected_motor_mode = os.environ.get('SAFE_EXPECT_MOTOR_MODE')
+        if self.expected_motor_mode not in (None, 'sim', 'hardware'):
+            raise ValueError('SAFE_EXPECT_MOTOR_MODE must be sim or hardware')
         self.context = rclpy.context.Context()
         rclpy.init(args=[], context=self.context)
         self.node = rclpy.create_node('safe_camera_auth', context=self.context)
@@ -38,12 +49,16 @@ class Ros2AuthOutput:
         if self.error:
             raise RuntimeError('ROS 2 output stopped') from self.error
         with self.lock:
-            self.snapshot = (slot, bool(allowed), time.monotonic())
+            now = time.monotonic()
+            ready = motor_mode_ready(self.expected_motor_mode, self.motor_status, now)
+            self.snapshot = (slot, bool(allowed and ready), now)
 
     def request_close(self):
         with self.lock:
             now = time.monotonic()
             if self.motor_status is None or now - self.motor_status[1] > 1.0:
+                return False
+            if not motor_mode_ready(self.expected_motor_mode, self.motor_status, now):
                 return False
             _, _, tail = self.motor_status[0].partition(':')
             phase, _, _ = tail.partition(':')
@@ -64,6 +79,8 @@ class Ros2AuthOutput:
             return '모터 상태: 신호 대기 중'
         mode, _, tail = latest[0].partition(':')
         phase, _, slot = tail.partition(':')
+        if self.expected_motor_mode is not None and mode != self.expected_motor_mode:
+            return '모터 상태: 실행 모드 확인 필요'
         labels = {
             'checking_door': '문 닫힘 확인 중',
             'door_unconfirmed': '문 닫힘 미확인 · C로 닫기',

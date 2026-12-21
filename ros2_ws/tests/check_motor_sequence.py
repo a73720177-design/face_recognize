@@ -18,8 +18,11 @@ loader.exec_module(module)
 
 class TestMotor(module.MotorControl):
     jammed = False
+    disk_jammed = False
 
     def position(self, axis):
+        if axis == 'disk' and self.phase == 'rotating' and self.disk_jammed:
+            return self.positions['disk']
         if axis == 'door' and self.phase == 'closing' and self.jammed:
             return self.positions['door']
         return super().position(axis)
@@ -27,10 +30,12 @@ class TestMotor(module.MotorControl):
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument('scenario', choices=['sequence', 'retry', 'interlock', 'loss'])
+    parser.add_argument('scenario', choices=['sequence', 'relative', 'zero', 'disk_stall', 'retry', 'interlock', 'loss'])
     scenario = parser.parse_args().scenario
     rclpy.init(args=['--ros-args', '-p', 'move_timeout:=1.6'])
     motor = TestMotor()
+    if scenario == 'relative':
+        motor.disk_step_ticks = [1024, 1200, 1024]
     node = rclpy.create_node('motor_sequence_check')
     executor = SingleThreadedExecutor()
     executor.add_node(motor)
@@ -56,6 +61,28 @@ def main():
                 executor.spin_once(timeout_sec=0.008)
 
     try:
+        if scenario == 'zero':
+            class FakeBus:
+                raw = 3563
+
+                def position(self, axis):
+                    assert axis == 'disk'
+                    return self.raw
+
+                def move(self, axis, target):
+                    assert axis == 'disk'
+                    self.raw = target
+
+            fake = FakeBus()
+            motor.bus = fake
+            motor.disk_zero_encoder = 3563
+            assert motor.position('disk') == 0
+            motor.move('disk', 5431, 'rotating', monotonic())
+            assert fake.raw == 8994
+            assert motor.position('disk') == 5431
+            motor.bus = None
+            print('zero OK', flush=True)
+            return
         if scenario == 'interlock':
             motor.positions['door'] = motor.opened
             motor.sim_targets['door'] = motor.opened
@@ -67,6 +94,11 @@ def main():
         elif scenario == 'loss':
             drive(.25, active=3)
             drive(.55)
+            assert 'sim:rotating:3' in history and history[-1] == 'sim:fault:3', history
+            assert 'sim:opening:3' not in history, history
+        elif scenario == 'disk_stall':
+            motor.disk_jammed = True
+            drive(2.5, active=3)
             assert 'sim:rotating:3' in history and history[-1] == 'sim:fault:3', history
             assert 'sim:opening:3' not in history, history
         else:
@@ -93,6 +125,19 @@ def main():
                             'sim:opening:3', 'sim:open:3', 'sim:closing:3', 'sim:idle:0']
                 seen = [s for i, s in enumerate(history) if not i or s != history[i-1]]
                 assert seen == sequence or seen == sequence[1:], seen
+                if scenario == 'relative':
+                    assert (motor.disk_slot, motor.disk_expected) == (3, 2224)
+                    drive(.2, button=False)
+                    drive(.65)
+                    drive(.9, active=1)
+                    assert motor.phase == 'open'
+                    assert (motor.disk_slot, motor.disk_expected) == (1, 3248)
+                    drive(.85, button=True)
+                    drive(.2, button=False)
+                    drive(.65)
+                    drive(.9, active=2)
+                    assert motor.phase == 'open'
+                    assert (motor.disk_slot, motor.disk_expected) == (2, 4272)
         print(scenario, 'OK', list(dict.fromkeys(history)), flush=True)
     finally:
         executor.shutdown()

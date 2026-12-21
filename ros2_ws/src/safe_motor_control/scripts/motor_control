@@ -16,6 +16,22 @@ GOAL = 116
 TORQUE = 64
 TOLERANCE = 8
 CLOSED_SETTLE_TIME = 0.3
+TURN = 4096
+EXTENDED_LIMIT = 1048575
+
+
+def align_door_targets(current, closed, opened):
+    """Align calibrated endpoints to the encoder's current turn after reboot."""
+    matches = []
+    for endpoint in (closed, opened):
+        turns = round((current - endpoint) / TURN)
+        adjusted_closed = closed + turns * TURN
+        adjusted_open = opened + turns * TURN
+        if abs(current - (endpoint + turns * TURN)) <= TOLERANCE:
+            matches.append((adjusted_closed, adjusted_open))
+    if len(matches) != 1 or not all(-EXTENDED_LIMIT <= p <= EXTENDED_LIMIT for p in matches[0]):
+        raise ValueError('Door must be at a calibrated open or closed endpoint at startup')
+    return matches[0]
 
 
 class DynamixelBus:
@@ -37,7 +53,8 @@ class DynamixelBus:
                 if model != MODEL:
                     raise ValueError(f'ID {motor}: model {model}, expected {MODEL}')
         except BaseException:
-            self.port.closePort()
+            if self.port.ser is not None:
+                self.port.closePort()
             raise
 
     def check(self, result, error, operation):
@@ -69,11 +86,11 @@ class DynamixelBus:
         for axis, targets in goals.items():
             if self.read(axis, TORQUE, 1):
                 raise ValueError(f'{axis}: switch torque off before starting')
-            if self.read(axis, 11, 1) != 3 or self.read(axis, 10, 1) & 12:
-                raise ValueError(f'{axis}: requires position mode and velocity-based profile; disable torque-on-by-goal')
-            minimum = self.read(axis, 52, 4)
-            maximum = self.read(axis, 48, 4)
+            required_mode = 4
+            if self.read(axis, 11, 1) != required_mode or self.read(axis, 10, 1) & 12:
+                raise ValueError(f'{axis}: requires mode {required_mode} and velocity-based profile; disable torque-on-by-goal')
             current = self.position(axis)
+            minimum, maximum = -EXTENDED_LIMIT, EXTENDED_LIMIT
             if not all(minimum <= p <= maximum for p in [current, *targets]):
                 raise ValueError(f'{axis}: position is outside the motor limits')
             if not 1 <= pwm <= self.read(axis, 36, 2):
@@ -85,10 +102,10 @@ class DynamixelBus:
 
     def move(self, axis, target):
         if axis not in self.enabled:
-            self.write(axis, GOAL, 4, self.position(axis))
+            self.write(axis, GOAL, 4, self.position(axis) & 0xFFFFFFFF)
             self.enabled.add(axis)
             self.write(axis, TORQUE, 1, 1)
-        self.write(axis, GOAL, 4, target)
+        self.write(axis, GOAL, 4, target & 0xFFFFFFFF)
 
     def stop(self, axis):
         if axis in self.enabled:
@@ -117,29 +134,38 @@ class MotorControl(Node):
         super().__init__('safe_motor_control')
         parameters = {
             'hardware': False, 'device': '/dev/ttyUSB0', 'baud': 57600,
-            'disk_id': 1, 'door_id': 2, 'disk_slots': [-1, -1, -1],
+            'disk_id': 1, 'door_id': 2, 'disk_step_ticks': [-1, -1, -1],
+            'disk_initial_slot': 0, 'disk_zero_encoder': -1,
+            'disk_home_confirmed': False,
             'door_closed': -1, 'door_open': -1, 'profile_velocity': 12,
-            'pwm_limit': 60, 'move_timeout': 12.0,
+            'disk_profile_velocity': 30, 'pwm_limit': 60,
+            'move_timeout': 12.0, 'disk_move_timeout': 25.0,
         }
         self.declare_parameters('', list(parameters.items()))
         p = {key: self.get_parameter(key).value for key in parameters}
         self.hardware = p['hardware']
-        self.slots = p['disk_slots'] if self.hardware else [1024, 2048, 3072]
+        self.disk_step_ticks = p['disk_step_ticks'] if self.hardware else [1024, 1024, 1024]
+        self.disk_slot = p['disk_initial_slot'] if self.hardware else 1
+        self.disk_zero_encoder = p['disk_zero_encoder'] if self.hardware else 0
+        self.disk_expected = 0
         self.closed = p['door_closed'] if self.hardware else 1024
         self.opened = p['door_open'] if self.hardware else 1200
-        if len(self.slots) != 3:
-            raise ValueError('disk_slots must contain exactly three positions')
-        self.positions = {'disk': self.slots[0], 'door': self.closed}
+        self.positions = {'disk': self.disk_expected, 'door': self.closed}
         self.sim_targets = self.positions.copy()
         self.timeout = p['move_timeout']
-        if not isfinite(self.timeout) or self.timeout <= 0:
-            raise ValueError('move_timeout must be finite and positive')
+        self.disk_timeout = p['disk_move_timeout']
+        if not all(isfinite(t) and t > 0 for t in (self.timeout, self.disk_timeout)):
+            raise ValueError('move timeouts must be finite and positive')
         self.bus = None
         self.requests = {}
         self.closed_since = None
         self.phase = 'checking_door'
         self.slot = None
         self.deadline = 0.0
+        self.disk_target = self.disk_expected
+        self.disk_steps_remaining = 0
+        self.disk_last_position = self.disk_expected
+        self.disk_last_progress = 0.0
         self.close_requested = False
         self.close_button_down = False
         self.armed = False
@@ -151,19 +177,33 @@ class MotorControl(Node):
         self.create_subscription(Bool, '/safe/close_request', self.on_close, 10)
         self.create_timer(0.1, self.tick)
         if self.hardware:
+            if not p['disk_home_confirmed']:
+                raise ValueError('Confirm the physical disk slot before enabling hardware')
             disk_id, door_id = p['disk_id'], p['door_id']
             if disk_id == door_id or not all(0 <= i <= 252 for i in (disk_id, door_id)):
                 raise ValueError('Configure two distinct DYNAMIXEL IDs')
-            if (not all(0 <= x <= 4095 for x in [*self.slots, self.closed, self.opened])
-                    or any(abs(a-b) <= 2*TOLERANCE for i, a in enumerate(self.slots)
-                           for b in self.slots[i+1:])
+            if (self.closed == -1 or self.opened == -1
+                    or len(self.disk_step_ticks) != 3
+                    or not all(step > 2*TOLERANCE for step in self.disk_step_ticks)
+                    or self.disk_slot not in (1, 2, 3)
+                    or not -EXTENDED_LIMIT <= self.disk_zero_encoder <= EXTENDED_LIMIT
+                    or not all(-EXTENDED_LIMIT <= x <= EXTENDED_LIMIT for x in (self.closed, self.opened))
+                    or abs(self.closed-self.opened) >= TURN
                     or abs(self.closed-self.opened) <= 2*TOLERANCE):
-                raise ValueError('Configure calibrated disk_slots, door_closed and door_open ticks')
-            if not (1 <= p['profile_velocity'] <= 30 and 1 <= p['pwm_limit'] <= 175):
-                raise ValueError('Use profile_velocity 1..30 and pwm_limit 1..175')
+                raise ValueError('Configure disk step, zero encoder/slot, and door endpoints')
+            if not (1 <= p['profile_velocity'] <= 30
+                    and 1 <= p['disk_profile_velocity'] <= 30
+                    and 1 <= p['pwm_limit'] <= 175):
+                raise ValueError('Use profile velocities 1..30 and pwm_limit 1..175')
             bus = DynamixelBus(p['device'], p['baud'], {'disk': disk_id, 'door': door_id})
             try:
-                bus.configure({'disk': self.slots, 'door': [self.closed, self.opened]},
+                self.closed, self.opened = align_door_targets(
+                    bus.position('door'), self.closed, self.opened)
+                if abs(bus.position('disk') - self.disk_zero_encoder) > TOLERANCE:
+                    raise ValueError('Disk is not at the confirmed zero position')
+                bus.configure({'disk': [self.disk_zero_encoder]},
+                              p['disk_profile_velocity'], p['pwm_limit'])
+                bus.configure({'door': [self.closed, self.opened]},
                               p['profile_velocity'], p['pwm_limit'])
             except BaseException:
                 bus.close()
@@ -182,7 +222,8 @@ class MotorControl(Node):
 
     def position(self, axis):
         if self.bus:
-            return self.bus.position(axis)
+            raw = self.bus.position(axis)
+            return raw - self.disk_zero_encoder if axis == 'disk' else raw
         pos = self.positions[axis]
         delta = self.sim_targets[axis] - pos
         self.positions[axis] += max(-250, min(250, delta))
@@ -200,11 +241,24 @@ class MotorControl(Node):
         if axis == 'door':
             self.closed_since = None
         if self.bus:
-            self.bus.move(axis, dest)
+            goal = dest + self.disk_zero_encoder if axis == 'disk' else dest
+            self.bus.move(axis, goal)
         else:
             self.sim_targets[axis] = dest
         self.phase = phase
-        self.deadline = now + self.timeout
+        self.deadline = now + (self.disk_timeout if axis == 'disk' else self.timeout)
+
+    def start_disk_step(self, now):
+        current = self.position('disk')
+        if abs(current - self.disk_expected) > TOLERANCE:
+            raise OSError('Disk encoder moved outside the expected slot position')
+        target = current + self.disk_step_ticks[self.disk_slot - 1]
+        if target + self.disk_zero_encoder > EXTENDED_LIMIT:
+            raise OSError('Disk has reached the extended-position limit; re-home before moving')
+        self.disk_target = target
+        self.disk_last_position = current
+        self.disk_last_progress = now
+        self.move('disk', target, 'rotating', now)
 
     def close_failed(self):
         if self.bus:
@@ -251,22 +305,40 @@ class MotorControl(Node):
                 self.armed = False
                 self.phase = 'door_unconfirmed'
                 return
+            if abs(self.position('disk') - self.disk_expected) > TOLERANCE:
+                raise OSError('Disk encoder moved outside the expected slot position')
             if len(fresh) == 3 and not active:
                 self.armed = True
             if self.armed and len(fresh) == 3 and len(active) == 1:
                 self.armed = False
                 self.slot = active[0]
-                self.move('disk', self.slots[self.slot-1], 'rotating', now)
+                self.disk_steps_remaining = (self.slot - self.disk_slot) % 3
+                if self.disk_steps_remaining:
+                    self.start_disk_step(now)
+                else:
+                    self.move('door', self.opened, 'opening', now)
         elif self.phase in ('rotating', 'opening'):
             if len(fresh) != 3 or active != [self.slot]:
                 raise OSError('Unlock authorisation expired during movement')
             if self.phase == 'rotating':
                 if not self.door_is_closed(now):
                     raise OSError('Door encoder moved outside the closed range during disk movement')
-                if abs(self.position('disk') - self.slots[self.slot-1]) <= TOLERANCE:
-                    self.move('door', self.opened, 'opening', now)
+                disk_position = self.position('disk')
+                if abs(disk_position - self.disk_last_position) >= 4:
+                    self.disk_last_position = disk_position
+                    self.disk_last_progress = now
+                if abs(disk_position - self.disk_target) <= TOLERANCE:
+                    self.disk_expected = disk_position
+                    self.disk_slot = self.disk_slot % 3 + 1
+                    self.disk_steps_remaining -= 1
+                    if self.disk_steps_remaining:
+                        self.start_disk_step(now)
+                    else:
+                        self.move('door', self.opened, 'opening', now)
+                elif now - self.disk_last_progress > 2.0:
+                    raise OSError('Disk stopped making progress before reaching the next slot')
             else:
-                if abs(self.position('disk') - self.slots[self.slot-1]) > TOLERANCE:
+                if abs(self.position('disk') - self.disk_expected) > TOLERANCE:
                     raise OSError('Disk alignment lost during door opening')
                 if abs(self.position('door') - self.opened) <= TOLERANCE:
                     self.phase = 'open'
