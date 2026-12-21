@@ -4,7 +4,7 @@ Ubuntu에서 카메라 인증과 모터 제어를 함께 실행하는 소스입�
 
 | 폴더 | 내용 |
 | --- | --- |
-| `py/` | 얼굴·손 동작 인증 소스, Python 단위 테스트, [2번 칸 시험 도구](../py/open_slot2_for_test.py) |
+| `py/` | 얼굴·손 동작 인증 소스, Python 단위 테스트, [번호별 수동 제어 메뉴](../py/manual_motor_control.py) |
 | `sh/` | [Ubuntu 카메라 실행](../sh/run_linux.sh), [모터 실행·조회](../sh/run_safe_motors.sh), [실제 모터·인증 앱 통합 실행](../sh/run_hardware_safe.sh), [카메라 모의 연동](../sh/live-camera-session.sh) |
 | `txt/` | Python 설치 목록. Ubuntu는 `requirements-linux.txt` 사용 |
 | `md/` | 현재 안내. `archive/`는 과거 실습 자료 |
