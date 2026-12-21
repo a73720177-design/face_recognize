@@ -32,6 +32,14 @@ ros2 run safe_motor_control motor_control --ros-args -p hardware:=false
 
 현재 장치에서 `/dev/video0`은 컬러 카메라입니다. `/dev/video2`는 흑백 화면이 어두움·밝음으로 번갈아 나타나는 장치라 인증 화면에 사용하지 않습니다. 카메라 경로가 바뀌었을 때는 아래 목록을 확인합니다.
 
+금고 상단의 USB 카메라를 Ubuntu PC에 연결한 뒤 아래 목록에서 **해당 카메라의 영상 장치 경로**를 확인합니다. 어느 항목인지 헷갈리면 상단 카메라 USB를 한 번 빼고 다시 연결하여 새로 생긴 항목을 비교합니다.
+
+```bash
+ls -l /dev/v4l/by-id/ /dev/v4l/by-path/
+```
+
+보통 해당 카메라의 `video-index0` 항목부터 확인합니다. `by-id`가 없다면 같은 USB 포트의 `by-path`를 사용할 수 있습니다. 아래 첫 줄에서 프롬프트가 나타나면 확인한 **전체 경로**를 붙여넣고 Enter를 누릅니다.
+
 ```bash
 ls -l /dev/v4l/by-path/
 ```
