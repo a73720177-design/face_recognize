@@ -59,14 +59,14 @@ ros2 run safe_motor_control motor_control
 
 ## Ubuntu에서 모터 시험 도구 실행
 
-저장소 루트에서 `bash sh/run_safe_motors.sh`를 실행하면 기본값으로 가짜 모터가 시작됩니다. 카메라 인증 프로그램 없이 2번 칸만 시험하려면, 별도 터미널에서 같은 `ROS_DOMAIN_ID`와 `ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST`를 설정하고 다음을 실행합니다.
+저장소 루트에서 `bash sh/run_safe_motors.sh`를 실행하면 기본값으로 가짜 모터가 시작됩니다. 카메라 인증 프로그램 없이 번호별로 시험하려면, 별도 터미널에서 같은 `ROS_DOMAIN_ID`와 `ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST`를 설정하고 다음을 실행합니다.
 
 ```bash
 source /opt/ros/jazzy/setup.bash
-python3 -B py/open_slot2_for_test.py --sim
+python3 -B py/manual_motor_control.py --mode sim
 ```
 
-`OPEN`을 입력하면 2번 칸의 시험 요청을 보냅니다. 이 도구를 쓸 때는 카메라 인증 발행자를 종료합니다. 하드웨어 조회에는 DYNAMIXEL SDK가 있는 Python을 `SAFE_MOTOR_PYTHON`으로 지정할 수 있습니다.
+메뉴에서 `1`, `2`, `3`으로 해당 칸 열기, `c`로 문 닫기, `s`로 상태 확인, `q`로 종료할 수 있습니다. 이 도구를 쓸 때는 카메라 인증 발행자를 종료합니다. 하드웨어 조회에는 DYNAMIXEL SDK가 있는 Python을 `SAFE_MOTOR_PYTHON`으로 지정할 수 있습니다.
 
 원판 수동 시험에서 사용자가 2번 칸 도착을 확인했을 때 원판 모터 ID 1은 8797틱(확장 위치 모드)이었습니다. 시험 중 원판을 손으로 다시 돌린 적이 있으므로 처음 1번 칸의 모터 위치 868틱과의 차이를 칸 간 이동량으로 사용하지 않습니다. 원판의 세 칸 위치 센서가 없고 수동 회전도 가능하므로 `disk_slots`는 계속 미보정으로 둡니다.
 
