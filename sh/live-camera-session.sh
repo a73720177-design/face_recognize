@@ -23,6 +23,7 @@ if [[ $# -ne 0 ]]; then
     fi
     camera="$2"
 fi
+camera="$2"
 base="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$base"
 source /opt/ros/jazzy/setup.bash
